@@ -1,4 +1,4 @@
-name: Auto build & release (GUI + CLI)
+name: Auto build & release (VCL GUI + CLI)
 
 on:
   push:
@@ -14,13 +14,14 @@ concurrency:
   group: auto-build-release
   cancel-in-progress: false
 
-env:
-  QT_VER: 6.10.2
-
 jobs:
   build:
-    name: Build GUI (Windows x64)
-    runs-on: windows-latest
+    name: Build GUI - VCL (Windows x64)
+    # C++Builder is not available on GitHub-hosted runners: this job runs on your own
+    # Windows PC registered as a self-hosted runner, with C++Builder 12 + Visual Studio installed.
+    runs-on: [self-hosted, Windows]
+    env:
+      BDS_DIR: C:\Program Files (x86)\Embarcadero\Studio\23.0
     steps:
       - name: Checkout zlib
         uses: actions/checkout@v6
@@ -42,42 +43,44 @@ jobs:
         with:
           path: MediaInfo
 
-      - name: Set-up Qt
-        uses: jurplel/install-qt-action@v4
-        with:
-          arch: win64_msvc2022_64
-          version: ${{ env.QT_VER }}
-          cache: true
-
-      - name: Add msbuild to PATH
+      - name: Add msbuild (Visual Studio) to PATH
         uses: microsoft/setup-msbuild@v3
         with:
           msbuild-architecture: x64
 
-      - name: Build MediaInfoLib
-        run: msbuild -t:MediaInfoLib -p:Configuration=Release -p:Platform=x64 ${{ github.workspace }}\MediaInfoLib\Project\MSVC2026\MediaInfoLib.slnx
+      - name: Build MediaInfo.dll (MSVC)
+        shell: cmd
+        run: MSBuild -t:MediaInfoDLL -p:Configuration=Release;Platform=x64 MediaInfoLib\Project\MSVC2022\MediaInfoLib.sln || exit /b 1
 
-      - name: Setup MSVC environment
-        uses: ./MediaInfo/.github/actions/setup-msvc
-
-      - name: Build GUI
+      - name: Prepare dependencies
         shell: cmd
         run: |
-          qmake.exe ${{ github.workspace }}\MediaInfo\Project\QMake\GUI\MediaInfoQt.pro -spec win32-msvc "CONFIG+=qtquickcompiler"
-          nmake.exe || exit /b 1
+          set OUT=MediaInfo\Project\BCB\GUI\Win64x\Release
+          xcopy /y MediaInfoLib\Project\MSVC2022\x64\Release\MediaInfo.dll %OUT%\ || exit /b 1
+          xcopy /y "%BDS_DIR%\Redist\win64\WebView2Loader.dll" %OUT%\ || exit /b 1
+          robocopy MediaInfo\Source\Resource\Plugin %OUT%\Plugin /mir
+          if %ERRORLEVEL% GEQ 8 exit /b 1
+          exit /b 0
 
-      - name: Deploy Qt dependencies
+      - name: Build VCL GUI (C++Builder)
         shell: cmd
         run: |
-          mkdir dist
-          copy /y x64\MediaInfo.exe dist\ || exit /b 1
-          windeployqt --no-quick-import --no-translations --no-system-d3d-compiler --no-system-dxc-compiler --no-opengl-sw dist\MediaInfo.exe || exit /b 1
-          copy /y MediaInfo\LICENSE dist\ >nul
-          copy /y MediaInfo\History_GUI.txt dist\ >nul
+          call "%BDS_DIR%\bin\rsvars.bat" || exit /b 1
+          MSBuild /t:Build /p:Configuration=Release;Platform=Win64x zlib\contrib\BCB\zlib.cbproj || exit /b 1
+          MSBuild /t:Build /p:Configuration=Release;Platform=Win64x ZenLib\Project\BCB\Library\ZenLib.cbproj || exit /b 1
+          MSBuild /t:Build /p:Configuration=Release;Platform=Win64x MediaInfo\Project\BCB\GUI\MediaInfo_GUI.cbproj || exit /b 1
 
       - name: Package
         shell: pwsh
-        run: Compress-Archive -Path dist\* -DestinationPath MediaInfo_GUI_Windows_x64.zip
+        run: |
+          $out = "MediaInfo\Project\BCB\GUI\Win64x\Release"
+          if (Test-Path dist) { Remove-Item dist -Recurse -Force }
+          if (Test-Path MediaInfo_GUI_Windows_x64.zip) { Remove-Item MediaInfo_GUI_Windows_x64.zip }
+          New-Item -ItemType Directory dist | Out-Null
+          Copy-Item "$out\MediaInfo_GUI.exe", "$out\MediaInfo.dll", "$out\WebView2Loader.dll" dist\
+          Copy-Item "$out\Plugin" dist\Plugin -Recurse
+          Copy-Item MediaInfo\LICENSE, MediaInfo\History_GUI.txt dist\
+          Compress-Archive -Path dist\* -DestinationPath MediaInfo_GUI_Windows_x64.zip
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -170,5 +173,5 @@ jobs:
           gh release create "${{ steps.tag.outputs.tag }}" \
             --title "${{ steps.tag.outputs.title }}" \
             --target "${{ github.sha }}" \
-            --notes "Automatic GUI + CLI build of ${{ github.sha }}" \
+            --notes "Automatic VCL GUI + CLI build of ${{ github.sha }}" \
             MediaInfo_GUI_Windows_x64.zip MediaInfo_CLI_Windows_x64.zip
