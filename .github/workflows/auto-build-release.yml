@@ -158,7 +158,7 @@ jobs:
         run: |
           VER=$(tr -d '[:space:]' < Project/version.txt)
           PREFIX="MediaInfo-v${VER}-"
-          LAST=$(git tag --list "${PREFIX}*" | sed "s/^${PREFIX}//" | grep -E '^[0-9]+$' | sort -n | tail -n1)
+          LAST=$(git tag --list "${PREFIX}*" | sed "s/^${PREFIX}//" | { grep -E '^[0-9]+$' || true; } | sort -n | tail -n1)
           N=$(( ${LAST:-0} + 1 ))
           echo "tag=${PREFIX}${N}" >> "$GITHUB_OUTPUT"
           echo "title=MediaInfo v${VER}-${N}" >> "$GITHUB_OUTPUT"
