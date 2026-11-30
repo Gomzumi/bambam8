@@ -1,0 +1,174 @@
+name: Auto build & release (GUI + CLI)
+
+on:
+  push:
+    branches: [ master ]
+    paths-ignore:
+      - '**.md'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: auto-build-release
+  cancel-in-progress: false
+
+env:
+  QT_VER: 6.10.2
+
+jobs:
+  build:
+    name: Build GUI (Windows x64)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout zlib
+        uses: actions/checkout@v6
+        with:
+          repository: MediaArea/zlib
+          path: zlib
+      - name: Checkout ZenLib
+        uses: actions/checkout@v6
+        with:
+          repository: MediaArea/ZenLib
+          path: ZenLib
+      - name: Checkout MediaInfoLib
+        uses: actions/checkout@v6
+        with:
+          repository: MediaArea/MediaInfoLib
+          path: MediaInfoLib
+      - name: Checkout MediaInfo (this repo)
+        uses: actions/checkout@v6
+        with:
+          path: MediaInfo
+
+      - name: Set-up Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          arch: win64_msvc2022_64
+          version: ${{ env.QT_VER }}
+          cache: true
+
+      - name: Add msbuild to PATH
+        uses: microsoft/setup-msbuild@v3
+        with:
+          msbuild-architecture: x64
+
+      - name: Build MediaInfoLib
+        run: msbuild -t:MediaInfoLib -p:Configuration=Release -p:Platform=x64 ${{ github.workspace }}\MediaInfoLib\Project\MSVC2026\MediaInfoLib.slnx
+
+      - name: Setup MSVC environment
+        uses: ./MediaInfo/.github/actions/setup-msvc
+
+      - name: Build GUI
+        shell: cmd
+        run: |
+          qmake.exe ${{ github.workspace }}\MediaInfo\Project\QMake\GUI\MediaInfoQt.pro -spec win32-msvc "CONFIG+=qtquickcompiler"
+          nmake.exe || exit /b 1
+
+      - name: Deploy Qt dependencies
+        shell: cmd
+        run: |
+          mkdir dist
+          copy /y x64\MediaInfo.exe dist\ || exit /b 1
+          windeployqt --no-quick-import --no-translations --no-system-d3d-compiler --no-system-dxc-compiler --no-opengl-sw dist\MediaInfo.exe || exit /b 1
+          copy /y MediaInfo\LICENSE dist\ >nul
+          copy /y MediaInfo\History_GUI.txt dist\ >nul
+
+      - name: Package
+        shell: pwsh
+        run: Compress-Archive -Path dist\* -DestinationPath MediaInfo_GUI_Windows_x64.zip
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MediaInfo_GUI_Windows_x64
+          path: MediaInfo_GUI_Windows_x64.zip
+
+  build-cli:
+    name: Build CLI (Windows x64)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout zlib
+        uses: actions/checkout@v6
+        with:
+          repository: MediaArea/zlib
+          path: zlib
+      - name: Checkout ZenLib
+        uses: actions/checkout@v6
+        with:
+          repository: MediaArea/ZenLib
+          path: ZenLib
+      - name: Checkout MediaInfoLib
+        uses: actions/checkout@v6
+        with:
+          repository: MediaArea/MediaInfoLib
+          path: MediaInfoLib
+      - name: Checkout MediaInfo (this repo)
+        uses: actions/checkout@v6
+        with:
+          path: MediaInfo
+
+      - name: Add msbuild to PATH
+        uses: microsoft/setup-msbuild@v3
+        with:
+          msbuild-architecture: x64
+
+      - name: Build CLI
+        working-directory: MediaInfo
+        run: MSBuild.exe -restore -p:RestorePackagesConfig=true -p:Configuration=Release -p:Platform=x64 Project/MSVC2026/MediaInfo-NoGUI.slnf -verbosity:minimal -m
+
+      - name: Smoke test
+        shell: pwsh
+        run: '& "MediaInfo\Project\MSVC2026\x64\Release\MediaInfo.exe" --Version'
+
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory dist | Out-Null
+          Copy-Item MediaInfo\Project\MSVC2026\x64\Release\MediaInfo.exe dist\
+          Copy-Item MediaInfo\LICENSE, MediaInfo\History_CLI.txt dist\
+          Compress-Archive -Path dist\* -DestinationPath MediaInfo_CLI_Windows_x64.zip
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MediaInfo_CLI_Windows_x64
+          path: MediaInfo_CLI_Windows_x64.zip
+
+  release:
+    name: Publish release
+    needs: [build, build-cli]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout (with tags)
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: MediaInfo_*_Windows_x64
+          merge-multiple: true
+
+      - name: Work out next tag (MediaInfo vX.Y-N, counting up)
+        id: tag
+        shell: bash
+        run: |
+          VER=$(tr -d '[:space:]' < Project/version.txt)
+          PREFIX="MediaInfo-v${VER}-"
+          LAST=$(git tag --list "${PREFIX}*" | sed "s/^${PREFIX}//" | grep -E '^[0-9]+$' | sort -n | tail -n1)
+          N=$(( ${LAST:-0} + 1 ))
+          echo "tag=${PREFIX}${N}" >> "$GITHUB_OUTPUT"
+          echo "title=MediaInfo v${VER}-${N}" >> "$GITHUB_OUTPUT"
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${{ steps.tag.outputs.tag }}" \
+            --title "${{ steps.tag.outputs.title }}" \
+            --target "${{ github.sha }}" \
+            --notes "Automatic GUI + CLI build of ${{ github.sha }}" \
+            MediaInfo_GUI_Windows_x64.zip MediaInfo_CLI_Windows_x64.zip
