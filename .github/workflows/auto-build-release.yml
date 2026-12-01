@@ -18,7 +18,7 @@ jobs:
   build:
     name: Build GUI - VCL (Windows x64)
     # C++Builder is not available on GitHub-hosted runners: this job runs on your own
-    # Windows PC registered as a self-hosted runner, with C++Builder 12 + Visual Studio installed.
+    # Windows PC registered as a self-hosted runner, with C++Builder 12 + Visual Studio 2026 installed.
     runs-on: [self-hosted, Windows]
     env:
       BDS_DIR: C:\Program Files (x86)\Embarcadero\Studio\23.0
@@ -50,13 +50,13 @@ jobs:
 
       - name: Build MediaInfo.dll (MSVC)
         shell: cmd
-        run: MSBuild -t:MediaInfoDLL -p:Configuration=Release;Platform=x64 MediaInfoLib\Project\MSVC2022\MediaInfoLib.sln || exit /b 1
+        run: MSBuild -t:MediaInfoDll -p:Configuration=Release;Platform=x64 MediaInfoLib\Project\MSVC2026\MediaInfoLib.slnx || exit /b 1
 
       - name: Prepare dependencies
         shell: cmd
         run: |
           set OUT=MediaInfo\Project\BCB\GUI\Win64x\Release
-          xcopy /y MediaInfoLib\Project\MSVC2022\x64\Release\MediaInfo.dll %OUT%\ || exit /b 1
+          xcopy /y MediaInfoLib\Project\MSVC2026\x64\Release\MediaInfo.dll %OUT%\ || exit /b 1
           xcopy /y "%BDS_DIR%\Redist\win64\WebView2Loader.dll" %OUT%\ || exit /b 1
           robocopy MediaInfo\Source\Resource\Plugin %OUT%\Plugin /mir
           if %ERRORLEVEL% GEQ 8 exit /b 1
