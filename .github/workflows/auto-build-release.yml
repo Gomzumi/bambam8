@@ -52,15 +52,39 @@ jobs:
         shell: cmd
         run: MSBuild -t:MediaInfoDll -p:Configuration=Release;Platform=x64 MediaInfoLib\Project\MSVC2026\MediaInfoLib.slnx || exit /b 1
 
-      - name: Prepare dependencies
-        shell: cmd
+      - name: Find C++Builder and prepare dependencies
+        shell: pwsh
         run: |
-          set OUT=MediaInfo\Project\BCB\GUI\Win64x\Release
-          xcopy /y MediaInfoLib\Project\MSVC2026\x64\Release\MediaInfo.dll %OUT%\ || exit /b 1
-          xcopy /y "%BDS_DIR%\Redist\win64\WebView2Loader.dll" %OUT%\ || exit /b 1
-          robocopy MediaInfo\Source\Resource\Plugin %OUT%\Plugin /mir
-          if %ERRORLEVEL% GEQ 8 exit /b 1
-          exit /b 0
+          $ErrorActionPreference = 'Stop'
+          # C++Builder folder: use BDS_DIR if valid, else newest Studio\* that has rsvars.bat
+          $bds = $env:BDS_DIR
+          if (-not (Test-Path "$bds\bin\rsvars.bat")) {
+            $bds = Get-ChildItem "${env:ProgramFiles(x86)}\Embarcadero\Studio", "$env:ProgramFiles\Embarcadero\Studio" -Directory -ErrorAction SilentlyContinue |
+                   Where-Object { Test-Path "$($_.FullName)\bin\rsvars.bat" } |
+                   Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1 -ExpandProperty FullName
+          }
+          if (-not $bds) { throw "C++Builder not found (no Embarcadero\Studio\*\bin\rsvars.bat)" }
+          Write-Host "C++Builder: $bds"
+          "BDS_DIR=$bds" >> $env:GITHUB_ENV
+
+          $out = "MediaInfo\Project\BCB\GUI\Win64x\Release"
+          New-Item -ItemType Directory -Force $out | Out-Null
+          Copy-Item MediaInfoLib\Project\MSVC2026\x64\Release\MediaInfo.dll $out\
+
+          # WebView2Loader.dll (64-bit): C++Builder redist folder, else the GetIt EdgeView2 package folders
+          $roots = @("$bds\Redist\win64", "$env:PUBLIC\Documents\Embarcadero", "$bds\CatalogRepository") +
+                   (Get-ChildItem C:\Users -Directory -ErrorAction SilentlyContinue | ForEach-Object { "$($_.FullName)\Documents\Embarcadero" })
+          $dll = $roots | Where-Object { Test-Path $_ } |
+                 ForEach-Object { Get-ChildItem $_ -Recurse -Filter WebView2Loader.dll -ErrorAction SilentlyContinue } |
+                 Sort-Object @{ Expression = { $_.FullName -match 'win64|x64' }; Descending = $true } |
+                 Select-Object -First 1
+          if (-not $dll) { throw "WebView2Loader.dll not found. Is the EdgeView2 SDK installed from GetIt?" }
+          Write-Host "WebView2Loader.dll: $($dll.FullName)"
+          Copy-Item $dll.FullName $out\
+
+          robocopy MediaInfo\Source\Resource\Plugin "$out\Plugin" /mir /NFL /NDL /NJH /NJS
+          if ($LASTEXITCODE -ge 8) { throw "robocopy failed ($LASTEXITCODE)" }
+          exit 0
 
       - name: Build VCL GUI (C++Builder)
         shell: cmd
