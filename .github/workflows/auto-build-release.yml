@@ -106,6 +106,9 @@ jobs:
           call "%BDS_DIR%\bin\rsvars.bat" || exit /b 1
           MSBuild /t:Build /p:Configuration=Release;Platform=Win64x zlib\contrib\BCB\zlib.cbproj || exit /b 1
           MSBuild /t:Build /p:Configuration=Release;Platform=Win64x ZenLib\Project\BCB\Library\ZenLib.cbproj || exit /b 1
+          rem C++Builder 13's linker looks for zlib.lib/ZenLib.lib by name in the GUI's output folder
+          xcopy /y zlib\contrib\BCB\Win64x\Release\zlib.lib MediaInfo\Project\BCB\GUI\Win64x\Release\ || exit /b 1
+          xcopy /y ZenLib\Project\BCB\Library\Win64x\Release\ZenLib.lib MediaInfo\Project\BCB\GUI\Win64x\Release\ || exit /b 1
           MSBuild /t:Build /p:Configuration=Release;Platform=Win64x MediaInfo\Project\BCB\GUI\MediaInfo_GUI.cbproj || exit /b 1
 
       - name: Package
