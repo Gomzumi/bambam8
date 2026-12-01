@@ -84,6 +84,18 @@ jobs:
           Write-Host "WebView2Loader.dll: $($dll.FullName)"
           Copy-Item $dll.FullName $out\
 
+          # Dark-mode VCL style: use Windows11 Modern Dark if installed, else Windows11 Polar Dark
+          $styles = "$env:PUBLIC\Documents\Embarcadero\Studio\$(Split-Path $bds -Leaf)\Styles"
+          if (-not (Test-Path "$styles\Windows11_Modern_Dark.vsf")) {
+            if (-not (Test-Path "$styles\Windows11_Polar_Dark.vsf")) { throw "No dark VCL style found in $styles" }
+            Write-Host "Windows11 Modern Dark not installed: using Windows11 Polar Dark"
+            foreach ($f in "MediaInfo\Source\GUI\VCL\GUI_Main.h", "MediaInfo\Project\BCB\GUI\MediaInfo_GUI.cbproj") {
+              $t = [IO.File]::ReadAllText($f)
+              $t = $t.Replace('Windows11 Modern Dark', 'Windows11 Polar Dark').Replace('Windows11_Modern_Dark.vsf', 'Windows11_Polar_Dark.vsf')
+              [IO.File]::WriteAllText($f, $t, (New-Object Text.UTF8Encoding ($f -like '*.cbproj')))  # keep the .cbproj BOM
+            }
+          }
+
           robocopy MediaInfo\Source\Resource\Plugin "$out\Plugin" /mir /NFL /NDL /NJH /NJS
           if ($LASTEXITCODE -ge 8) { throw "robocopy failed ($LASTEXITCODE)" }
           exit 0
