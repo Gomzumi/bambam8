@@ -53,7 +53,7 @@ jobs:
         run: MSBuild -t:MediaInfoDll -p:Configuration=Release;Platform=x64 MediaInfoLib\Project\MSVC2026\MediaInfoLib.slnx || exit /b 1
 
       - name: Find C++Builder and prepare dependencies
-        shell: powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference = 'Stop'; . '{0}'; if ($LASTEXITCODE) { exit $LASTEXITCODE }"
+        shell: powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference = 'Stop'; . '{0}'; exit $LASTEXITCODE"
         run: |
           $ErrorActionPreference = 'Stop'
           # C++Builder folder: use BDS_DIR if valid, else newest Studio\* that has rsvars.bat
@@ -95,7 +95,7 @@ jobs:
           MSBuild /t:Build /p:Configuration=Release;Platform=Win64x MediaInfo\Project\BCB\GUI\MediaInfo_GUI.cbproj || exit /b 1
 
       - name: Package
-        shell: powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference = 'Stop'; . '{0}'; if ($LASTEXITCODE) { exit $LASTEXITCODE }"
+        shell: powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference = 'Stop'; . '{0}'; exit $LASTEXITCODE"
         run: |
           $out = "MediaInfo\Project\BCB\GUI\Win64x\Release"
           if (Test-Path dist) { Remove-Item dist -Recurse -Force }
