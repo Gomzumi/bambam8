@@ -53,7 +53,7 @@ jobs:
         run: MSBuild -t:MediaInfoDll -p:Configuration=Release;Platform=x64 MediaInfoLib\Project\MSVC2026\MediaInfoLib.slnx || exit /b 1
 
       - name: Find C++Builder and prepare dependencies
-        shell: pwsh
+        shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
           # C++Builder folder: use BDS_DIR if valid, else newest Studio\* that has rsvars.bat
@@ -65,7 +65,7 @@ jobs:
           }
           if (-not $bds) { throw "C++Builder not found (no Embarcadero\Studio\*\bin\rsvars.bat)" }
           Write-Host "C++Builder: $bds"
-          "BDS_DIR=$bds" >> $env:GITHUB_ENV
+          [IO.File]::AppendAllText($env:GITHUB_ENV, "BDS_DIR=$bds`n")
 
           $out = "MediaInfo\Project\BCB\GUI\Win64x\Release"
           New-Item -ItemType Directory -Force $out | Out-Null
@@ -95,7 +95,7 @@ jobs:
           MSBuild /t:Build /p:Configuration=Release;Platform=Win64x MediaInfo\Project\BCB\GUI\MediaInfo_GUI.cbproj || exit /b 1
 
       - name: Package
-        shell: pwsh
+        shell: powershell
         run: |
           $out = "MediaInfo\Project\BCB\GUI\Win64x\Release"
           if (Test-Path dist) { Remove-Item dist -Recurse -Force }
