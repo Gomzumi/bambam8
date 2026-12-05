@@ -1,0 +1,203 @@
+name: Build & release (VCL GUI + CLI)
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. MediaInfo-v26.01-1)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: auto-build-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build GUI - VCL (Windows x64)
+    # C++Builder is not available on GitHub-hosted runners: this job runs on your own
+    # Windows PC registered as a self-hosted runner, with C++Builder 12 + Visual Studio 2026 installed.
+    runs-on: [self-hosted, Windows]
+    env:
+      BDS_DIR: C:\Program Files (x86)\Embarcadero\Studio\23.0
+    steps:
+      - name: Checkout zlib
+        uses: actions/checkout@v6
+        with:
+          repository: MediaArea/zlib
+          path: zlib
+      - name: Checkout ZenLib
+        uses: actions/checkout@v6
+        with:
+          repository: MediaArea/ZenLib
+          path: ZenLib
+      - name: Checkout MediaInfoLib
+        uses: actions/checkout@v6
+        with:
+          repository: MediaArea/MediaInfoLib
+          path: MediaInfoLib
+      - name: Checkout MediaInfo (this repo)
+        uses: actions/checkout@v6
+        with:
+          path: MediaInfo
+
+      - name: Add msbuild (Visual Studio) to PATH
+        uses: microsoft/setup-msbuild@v3
+        with:
+          msbuild-architecture: x64
+
+      - name: Build MediaInfo.dll (MSVC)
+        shell: cmd
+        run: MSBuild -t:MediaInfoDll -p:Configuration=Release;Platform=x64 MediaInfoLib\Project\MSVC2026\MediaInfoLib.slnx || exit /b 1
+
+      - name: Find C++Builder and prepare dependencies
+        shell: pwsh -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference = 'Stop'; . '{0}'; exit $LASTEXITCODE"
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # C++Builder folder: use BDS_DIR if valid, else newest Studio\* that has rsvars.bat
+          $bds = $env:BDS_DIR
+          if (-not (Test-Path "$bds\bin\rsvars.bat")) {
+            $bds = Get-ChildItem "${env:ProgramFiles(x86)}\Embarcadero\Studio", "$env:ProgramFiles\Embarcadero\Studio" -Directory -ErrorAction SilentlyContinue |
+                   Where-Object { Test-Path "$($_.FullName)\bin\rsvars.bat" } |
+                   Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1 -ExpandProperty FullName
+          }
+          if (-not $bds) { throw "C++Builder not found (no Embarcadero\Studio\*\bin\rsvars.bat)" }
+          Write-Host "C++Builder: $bds"
+          [IO.File]::AppendAllText($env:GITHUB_ENV, "BDS_DIR=$bds`n")
+
+          $out = "MediaInfo\Project\BCB\GUI\Win64x\Release"
+          New-Item -ItemType Directory -Force $out | Out-Null
+          Copy-Item MediaInfoLib\Project\MSVC2026\x64\Release\MediaInfo.dll $out\
+
+          # WebView2Loader.dll (64-bit): C++Builder redist folder, else the GetIt EdgeView2 package folders
+          $roots = @("$bds\Redist\win64", "$env:PUBLIC\Documents\Embarcadero", "$bds\CatalogRepository") +
+                   (Get-ChildItem C:\Users -Directory -ErrorAction SilentlyContinue | ForEach-Object { "$($_.FullName)\Documents\Embarcadero" })
+          $dll = $roots | Where-Object { Test-Path $_ } |
+                 ForEach-Object { Get-ChildItem $_ -Recurse -Filter WebView2Loader.dll -ErrorAction SilentlyContinue } |
+                 Sort-Object @{ Expression = { $_.FullName -match 'win64|x64' }; Descending = $true } |
+                 Select-Object -First 1
+          if (-not $dll) { throw "WebView2Loader.dll not found. Is the EdgeView2 SDK installed from GetIt?" }
+          Write-Host "WebView2Loader.dll: $($dll.FullName)"
+          Copy-Item $dll.FullName $out\
+
+          # Dark-mode VCL style: use Windows11 Modern Dark if installed, else Windows11 Polar Dark
+          $styles = "$env:PUBLIC\Documents\Embarcadero\Studio\$(Split-Path $bds -Leaf)\Styles"
+          if (-not (Test-Path "$styles\Windows11_Modern_Dark.vsf")) {
+            if (-not (Test-Path "$styles\Windows11_Polar_Dark.vsf")) { throw "No dark VCL style found in $styles" }
+            Write-Host "Windows11 Modern Dark not installed: using Windows11 Polar Dark"
+            foreach ($f in "MediaInfo\Source\GUI\VCL\GUI_Main.h", "MediaInfo\Project\BCB\GUI\MediaInfo_GUI.cbproj") {
+              $t = [IO.File]::ReadAllText($f)
+              $t = $t.Replace('Windows11 Modern Dark', 'Windows11 Polar Dark').Replace('Windows11_Modern_Dark.vsf', 'Windows11_Polar_Dark.vsf')
+              [IO.File]::WriteAllText($f, $t, (New-Object Text.UTF8Encoding ($f -like '*.cbproj')))  # keep the .cbproj BOM
+            }
+          }
+
+          robocopy MediaInfo\Source\Resource\Plugin "$out\Plugin" /mir /NFL /NDL /NJH /NJS
+          if ($LASTEXITCODE -ge 8) { throw "robocopy failed ($LASTEXITCODE)" }
+          exit 0
+
+      - name: Build VCL GUI (C++Builder)
+        shell: cmd
+        run: |
+          call "%BDS_DIR%\bin\rsvars.bat" || exit /b 1
+          MSBuild /t:Build /p:Configuration=Release;Platform=Win64x zlib\contrib\BCB\zlib.cbproj || exit /b 1
+          MSBuild /t:Build /p:Configuration=Release;Platform=Win64x ZenLib\Project\BCB\Library\ZenLib.cbproj || exit /b 1
+          rem C++Builder 13's linker looks for zlib.lib/ZenLib.lib by name in the GUI's output folder
+          xcopy /y zlib\contrib\BCB\Win64x\Release\zlib.lib MediaInfo\Project\BCB\GUI\Win64x\Release\ || exit /b 1
+          xcopy /y ZenLib\Project\BCB\Library\Win64x\Release\ZenLib.lib MediaInfo\Project\BCB\GUI\Win64x\Release\ || exit /b 1
+          MSBuild /t:Build /p:Configuration=Release;Platform=Win64x MediaInfo\Project\BCB\GUI\MediaInfo_GUI.cbproj || exit /b 1
+
+      - name: Package
+        shell: pwsh -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference = 'Stop'; . '{0}'; exit $LASTEXITCODE"
+        run: |
+          $out = "MediaInfo\Project\BCB\GUI\Win64x\Release"
+          if (Test-Path dist) { Remove-Item dist -Recurse -Force }
+          if (Test-Path MediaInfo_GUI_Windows_x64.zip) { Remove-Item MediaInfo_GUI_Windows_x64.zip }
+          New-Item -ItemType Directory dist | Out-Null
+          Copy-Item "$out\MediaInfo_GUI.exe", "$out\MediaInfo.dll", "$out\WebView2Loader.dll" dist\
+          Copy-Item "$out\Plugin" dist\Plugin -Recurse
+          Copy-Item MediaInfo\LICENSE, MediaInfo\History_GUI.txt dist\
+          Compress-Archive -Path dist\* -DestinationPath MediaInfo_GUI_Windows_x64.zip
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MediaInfo_GUI_Windows_x64
+          path: MediaInfo_GUI_Windows_x64.zip
+
+  build-cli:
+    name: Build CLI (Windows x64)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout zlib
+        uses: actions/checkout@v6
+        with:
+          repository: MediaArea/zlib
+          path: zlib
+      - name: Checkout ZenLib
+        uses: actions/checkout@v6
+        with:
+          repository: MediaArea/ZenLib
+          path: ZenLib
+      - name: Checkout MediaInfoLib
+        uses: actions/checkout@v6
+        with:
+          repository: MediaArea/MediaInfoLib
+          path: MediaInfoLib
+      - name: Checkout MediaInfo (this repo)
+        uses: actions/checkout@v6
+        with:
+          path: MediaInfo
+
+      - name: Add msbuild to PATH
+        uses: microsoft/setup-msbuild@v3
+        with:
+          msbuild-architecture: x64
+
+      - name: Build CLI
+        working-directory: MediaInfo
+        run: MSBuild.exe -restore -p:RestorePackagesConfig=true -p:Configuration=Release -p:Platform=x64 Project/MSVC2026/MediaInfo-NoGUI.slnf -verbosity:minimal -m
+
+      - name: Smoke test
+        shell: pwsh
+        run: '& "MediaInfo\Project\MSVC2026\x64\Release\MediaInfo.exe" --Version'
+
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory dist | Out-Null
+          Copy-Item MediaInfo\Project\MSVC2026\x64\Release\MediaInfo.exe dist\
+          Copy-Item MediaInfo\LICENSE, MediaInfo\History_CLI.txt dist\
+          Compress-Archive -Path dist\* -DestinationPath MediaInfo_CLI_Windows_x64.zip
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MediaInfo_CLI_Windows_x64
+          path: MediaInfo_CLI_Windows_x64.zip
+
+  release:
+    name: Publish release
+    needs: [build, build-cli]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: MediaInfo_*_Windows_x64
+          merge-multiple: true
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          gh release create "$TAG" \
+            --title "$TAG" \
+            --target "${{ github.sha }}" \
+            --notes "VCL GUI + CLI build of ${{ github.sha }}" \
+            MediaInfo_GUI_Windows_x64.zip MediaInfo_CLI_Windows_x64.zip
