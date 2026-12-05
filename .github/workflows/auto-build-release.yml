@@ -25,22 +25,22 @@ jobs:
       BDS_DIR: C:\Program Files (x86)\Embarcadero\Studio\23.0
     steps:
       - name: Checkout zlib
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           repository: MediaArea/zlib
           path: zlib
       - name: Checkout ZenLib
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           repository: MediaArea/ZenLib
           path: ZenLib
       - name: Checkout MediaInfoLib
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           repository: MediaArea/MediaInfoLib
           path: MediaInfoLib
       - name: Checkout MediaInfo (this repo)
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           path: MediaInfo
 
@@ -123,7 +123,7 @@ jobs:
           Compress-Archive -Path dist\* -DestinationPath MediaInfo_GUI_Windows_x64.zip
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: MediaInfo_GUI_Windows_x64
           path: MediaInfo_GUI_Windows_x64.zip
@@ -133,22 +133,22 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Checkout zlib
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           repository: MediaArea/zlib
           path: zlib
       - name: Checkout ZenLib
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           repository: MediaArea/ZenLib
           path: ZenLib
       - name: Checkout MediaInfoLib
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           repository: MediaArea/MediaInfoLib
           path: MediaInfoLib
       - name: Checkout MediaInfo (this repo)
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           path: MediaInfo
 
@@ -174,7 +174,7 @@ jobs:
           Compress-Archive -Path dist\* -DestinationPath MediaInfo_CLI_Windows_x64.zip
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: MediaInfo_CLI_Windows_x64
           path: MediaInfo_CLI_Windows_x64.zip
@@ -185,7 +185,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Download artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: MediaInfo_*_Windows_x64
           merge-multiple: true
